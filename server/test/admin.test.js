@@ -68,6 +68,83 @@ describe('admin login', () => {
   });
 });
 
+describe('one login for users and admins (role)', () => {
+  it('lets an admin account open /admin with just the website login, and blocks normal users', async () => {
+    const boss = await signUp(app.url, 'Boss Bala');
+    const normal = await signUp(app.url, 'Normal Nila');
+    process.env.ADMIN_EMAIL = boss.email;
+    try {
+      // 👤 normal user: no admin flag, /admin → login page, admin API → 401
+      assert.equal((await normal.client.get('/api/auth/me')).body.user.isAdmin, false);
+      assert.equal((await normal.client.get('/admin')).location, '/login');
+      assert.equal((await normal.client.get('/api/messages')).status, 401);
+
+      // 🛡️ admin: flag on, /admin opens without a second password, /login sends straight in
+      assert.equal((await boss.client.get('/api/auth/me')).body.user.isAdmin, true);
+      const page = await boss.client.get('/admin');
+      assert.equal(page.status, 200);
+      assert.match(page.body, /Flowboard Admin/);
+      assert.match(page.body, new RegExp(boss.email.replace(/[.]/g, '\\.')));
+      assert.equal((await boss.client.get('/login')).location, '/admin');
+      assert.equal(boss.client.jar.has('admin_token'), false, 'no second admin cookie needed');
+    } finally {
+      delete process.env.ADMIN_EMAIL;
+    }
+    // ADMIN_EMAIL removed → not admin any more
+    assert.equal((await boss.client.get('/admin')).location, '/login');
+  });
+
+  it('makes and removes admins from the users table, and writes who did it', async () => {
+    const boss = await signUp(app.url, 'Boss Bala');
+    const helper = await signUp(app.url, 'Helper Hari');
+    process.env.ADMIN_EMAIL = boss.email;
+    try {
+      const helperDoc = await app.db.users.findOne({ email: helper.email });
+      assert.equal((await helper.client.get('/admin')).location, '/login');
+
+      // a normal user cannot make themselves admin
+      await helper.client.post(`/admin/users/${helperDoc._id}/toggle-admin`);
+      assert.equal((await app.db.users.findOne({ _id: helperDoc._id })).role, undefined);
+
+      await boss.client.post(`/admin/users/${helperDoc._id}/toggle-admin`);
+      assert.equal((await app.db.users.findOne({ _id: helperDoc._id })).role, 'admin');
+      const entry = await app.db.auditLog.find().sort({ _id: -1 }).limit(1).next();
+      assert.equal(entry.action, 'user.make-admin');
+      assert.equal(entry.by, boss.email);
+      assert.equal((await helper.client.get('/admin')).status, 200, 'new admin gets in');
+      assert.equal((await helper.client.get('/api/auth/me')).body.user.isAdmin, true);
+
+      await boss.client.post(`/admin/users/${helperDoc._id}/toggle-admin`);
+      assert.equal((await app.db.users.findOne({ _id: helperDoc._id })).role, undefined);
+      assert.equal((await helper.client.get('/admin')).location, '/login');
+
+      // an admin cannot disable or demote their own account
+      const bossDoc = await app.db.users.findOne({ email: boss.email });
+      await boss.client.post(`/admin/users/${bossDoc._id}/toggle-disabled`);
+      assert.notEqual((await app.db.users.findOne({ _id: bossDoc._id })).disabled, true);
+
+      // a disabled admin loses access
+      await app.db.users.updateOne({ _id: helperDoc._id }, { $set: { role: 'admin', disabled: true } });
+      assert.equal((await helper.client.get('/admin')).location, '/login');
+    } finally {
+      delete process.env.ADMIN_EMAIL;
+    }
+  });
+
+  it('logs an admin out of the admin panel and the website together', async () => {
+    const boss = await signUp(app.url, 'Boss Bala');
+    process.env.ADMIN_EMAIL = boss.email;
+    try {
+      const res = await boss.client.post('/logout');
+      assert.equal(res.location, '/signin');
+      assert.equal((await boss.client.get('/api/auth/me')).body.user, null);
+      assert.equal((await boss.client.get('/admin')).location, '/login');
+    } finally {
+      delete process.env.ADMIN_EMAIL;
+    }
+  });
+});
+
 describe('contact messages', () => {
   let user;
   let messageId;

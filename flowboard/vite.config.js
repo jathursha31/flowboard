@@ -38,6 +38,8 @@ export default defineConfig({
     // 🆕 '/api' nu aarambikkura ellaathaiyum server (3001) ku anuppu
     proxy: {
       '/api': process.env.API_URL || 'http://localhost:3001', // browser tests vera server ku anuppum
+      // 🛡️ Admin panel (server la HTML): dev la um ore login cookie oda vela seiya
+      '^/(admin|login|logout)(/|\\?|$)': process.env.API_URL || 'http://localhost:3001',
     },
   },
 });

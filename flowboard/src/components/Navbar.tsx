@@ -159,6 +159,7 @@ export default function Navbar({ theme, onToggleTheme }: { theme: string; onTogg
                 <span className="avatar" style={{ background: user.avatarColor }} aria-hidden="true">{initials(user.name)}</span>
                 <span className="user-menu__name">{user.name.split(' ')[0]}</span>
                 {user.plan === 'pro' && <span className="plan-pill is-pro" title="Pro plan">Pro</span>}
+                {user.isAdmin && <span className="plan-pill is-admin" title="Admin">🛡️ Admin</span>}
                 <Icon name="chevron" size={16} />
               </button>
               {menuOpen && (
@@ -170,6 +171,8 @@ export default function Navbar({ theme, onToggleTheme }: { theme: string; onTogg
                   <Link role="menuitem" to="/app" onClick={closeAll}>🎮 My board</Link>
                   <Link role="menuitem" to="/account" onClick={closeAll}>👤 Account &amp; stats</Link>
                   <Link role="menuitem" to="/reports" onClick={closeAll}>📊 Reports</Link>
+                  {/* 🛡️ Admin ku mattum: server rendered page, adhanaala <a> (full page load) */}
+                  {user.isAdmin && <a role="menuitem" href="/admin" onClick={closeAll}>🛡️ Admin panel</a>}
                   <button role="menuitem" type="button" onClick={handleLogout}>🚪 Log out</button>
                 </div>
               )}

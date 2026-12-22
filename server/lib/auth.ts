@@ -30,14 +30,37 @@ export async function checkPassword(password: string, stored: string | null | un
 }
 
 // Website ku anuppa safe ana user info (passwordHash KANDIPPAA anuppakoodaadhu!)
-export function publicUser(user: Pick<User, 'name' | 'email' | 'avatarColor' | 'passwordHash' | 'plan'>) {
+export function publicUser(user: Pick<User, 'name' | 'email' | 'avatarColor' | 'passwordHash' | 'plan'> & Partial<Pick<User, 'role'>>) {
   return {
     name: user.name,
     email: user.email,
     avatarColor: user.avatarColor ?? AVATAR_COLORS[0], // 🆕 🎨
     hasPassword: Boolean(user.passwordHash), // 🆕 🔵 Google account la password illaama irukkalaam
     plan: user.plan === 'pro' ? 'pro' : 'free', // 🆕 💎
+    isAdmin: isAdminUser(user), // 🛡️ website la "Admin panel" button kaatta
   };
+}
+
+// 📧 ADMIN_EMAIL (.env) la irukkura emails: comma pottu pala per podalaam (mudhal admin ku)
+export function adminEmails(): string[] {
+  return (process.env.ADMIN_EMAIL ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+// 🛡️ Indha user admin ah? (database la role: 'admin', illa ADMIN_EMAIL list la)
+export function isAdminUser(user: { email: string; role?: string; disabled?: boolean } | null | undefined): boolean {
+  if (!user || user.disabled) return false;
+  return user.role === 'admin' || adminEmails().includes(user.email.toLowerCase());
+}
+
+// 🍪 user_token cookie la irundhu login aana user ah edu (/admin pages ku: avanga /api illa)
+export async function userFromCookie(req: Request): Promise<User | null> {
+  const token = getCookie(req, 'user_token');
+  const session = token ? await userSessions.findOne({ token }) : null;
+  const user = session ? await users.findOne({ _id: session.userId }) : null;
+  return user && !user.disabled ? user : null;
 }
 
 // 🎟️ User ku ticket kuduthu cookie la vai
@@ -96,10 +119,19 @@ export function requireUser(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-// 👮 Admin gate kaaran
+// 👮 Admin gate kaaran: rendu vazhi
+//   (1) ⭐ website la login aana user, role admin (ore login, thirumba password venaam)
+//   (2) 🆘 pazhaya /login page la ADMIN_PASSWORD (emergency backup)
 export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  const user = await userFromCookie(req);
+  if (isAdminUser(user)) {
+    res.locals.adminWho = user!.email; // 📜 audit log la "yaar" nu ezhudha
+    res.locals.adminUserId = user!._id;
+    return next();
+  }
   const token = getCookie(req, 'admin_token');
   if (token && (await sessions.findOne({ token }))) {
+    res.locals.adminWho = 'admin password';
     return next();
   }
   if (req.originalUrl.startsWith('/api/')) {
@@ -111,7 +143,8 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
 // 🆕 📜 Admin action ah audit log la ezhudhu (fail aanaalum main vela nikkakoodaadhu)
 export async function audit(req: Request, action: string, detail: unknown = ''): Promise<void> {
   try {
-    await auditLog.insertOne({ action, detail: String(detail).slice(0, 200), ip: req.ip, createdAt: new Date() });
+    const by = req.res?.locals.adminWho ?? (await userFromCookie(req).then((u) => (isAdminUser(u) ? u!.email : null), () => null));
+    await auditLog.insertOne({ action, detail: String(detail).slice(0, 200), by: by ?? '', ip: req.ip, createdAt: new Date() });
   } catch (err) {
     console.log('⚠️ Audit log ezhudha mudiyala:', (err as Error).message);
   }

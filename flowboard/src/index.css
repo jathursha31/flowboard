@@ -4830,6 +4830,13 @@ mark.mention {
   color: #fff;
 }
 
+/* 🛡️ Admin badge */
+.plan-pill.is-admin {
+  background: #14213d;
+  color: #fff;
+  text-transform: none;
+}
+
 .plan-table {
   width: 100%;
   max-width: 460px;

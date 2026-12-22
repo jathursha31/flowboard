@@ -45,6 +45,7 @@ export interface UserDoc {
   googleId?: string;
   avatarColor?: string;
   disabled?: boolean;
+  role?: 'admin'; // 🛡️ admin panel thirakkalaam (illana normal user)
   plan?: 'free' | 'pro'; // 💎 (illana free)
   planStatus?: string; // Stripe subscription status (active, canceled...)
   stripeCustomerId?: string;

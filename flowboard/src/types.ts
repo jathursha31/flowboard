@@ -10,6 +10,7 @@ export interface User {
   avatarColor: string;
   hasPassword?: boolean;
   plan?: 'free' | 'pro'; // 💎
+  isAdmin?: boolean; // 🛡️ admin panel thirakkalaam
 }
 
 export interface Column {

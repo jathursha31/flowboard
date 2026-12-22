@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { BANNER_TONES } from '../lib/constants.ts';
 import { adminUrl, csvCell, dayKey, escapeHtml, escapeRegex, getCookie, isText, lastDays, mailtoLink, toObjectId } from '../lib/helpers.ts';
 import { adminLoginLimit } from '../lib/rateLimit.ts';
-import { audit, checkPassword, requireAdmin } from '../lib/auth.ts';
+import { adminEmails, audit, checkPassword, isAdminUser, requireAdmin, userFromCookie } from '../lib/auth.ts';
 import { sendEmail } from '../lib/email.ts';
 import { metricsSnapshot } from '../lib/observability.ts';
 import { invalidate } from '../lib/cache.ts';
@@ -31,7 +31,8 @@ router.get('/', (req, res) => {
 });
 
 // 🔐 Admin login page
-router.get('/login', (req, res) => {
+router.get('/login', async (req, res) => {
+  if (isAdminUser(await userFromCookie(req))) return res.redirect('/admin'); // ⭐ website la already admin ah login
   const error = req.query.error ? '<p class="err">❌ Email / password thappu!</p>' : '';
   const emailBox = adminEmails().length
     ? '<input type="email" name="email" placeholder="Admin email (website account)" autocomplete="username" autofocus />'
@@ -49,6 +50,7 @@ router.get('/login', (req, res) => {
     input { width: 100%; margin-bottom: 10px; padding: 12px; border: 1px solid #e3e7ef; border-radius: 10px; font-size: 16px; box-sizing: border-box; }
     button { width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 10px; background: #5b5bf0; color: #fff; font-size: 16px; cursor: pointer; }
     .err { color: #ef4444; }
+    .alt { margin: 16px 0 0; font-size: 13px; color: #667085; text-align: center; }
   </style>
 </head>
 <body>
@@ -58,18 +60,11 @@ router.get('/login', (req, res) => {
     ${emailBox}
     <input type="password" name="password" placeholder="Password" autocomplete="current-password" required ${emailBox ? '' : 'autofocus'} />
     <button type="submit">Login</button>
+    <p class="alt">Admin account irundhaa: <a href="/signin">Flowboard account la log in</a> → menu la "🛡️ Admin panel".</p>
   </form>
 </body>
 </html>`);
 });
-
-// 📧 ADMIN_EMAIL (.env) la irukkura emails: comma pottu pala per podalaam
-function adminEmails(): string[] {
-  return (process.env.ADMIN_EMAIL ?? '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-}
 
 // 🔑 Rendu vazhi: (1) admin email + andha website account oda password, (2) email illaama ADMIN_PASSWORD
 async function isAdminLogin(email: unknown, password: unknown): Promise<boolean> {
@@ -111,8 +106,17 @@ router.post('/login', adminLoginLimit, async (req, res) => {
 // 🚪 Admin logout
 router.post('/logout', async (req, res) => {
   const token = getCookie(req, 'admin_token');
-  if (token && (await sessions.deleteOne({ token })).deletedCount) await audit(req, 'logout', 'Admin logged out'); // 🆕 📜
+  const user = await userFromCookie(req);
+  if (isAdminUser(user)) await audit(req, 'logout', 'Admin logged out');
+  else if (token && (await sessions.deleteOne({ token })).deletedCount) await audit(req, 'logout', 'Admin logged out'); // 🆕 📜
+  if (token) await sessions.deleteOne({ token });
   res.clearCookie('admin_token');
+  if (user) {
+    // ⭐ Ore login: website la irundhum logout (user_token um kizhi)
+    await userSessions.deleteOne({ token: getCookie(req, 'user_token') });
+    res.clearCookie('user_token');
+    return res.redirect('/signin');
+  }
   res.redirect('/login');
 });
 
@@ -240,7 +244,14 @@ router.get('/admin', requireAdmin, async (req, res) => {
     )
     .join('');
 
-  // 🆕 👥 Users table rows
+  // 🆕 👥 Users table rows (🛡️ role + "neenga" ah unga sondha row la disable / remove panna mudiyaadhu)
+  const isMe = (u: { _id: unknown }) => String(res.locals.adminUserId ?? '') === String(u._id);
+  const roleCell = (u: { email: string; role?: string }) =>
+    adminEmails().includes(u.email.toLowerCase())
+      ? '<span class="badge badge--admin" title="ADMIN_EMAIL la irukku">🛡️ Admin (owner)</span>'
+      : u.role === 'admin'
+        ? '<span class="badge badge--admin">🛡️ Admin</span>'
+        : '<span class="time">User</span>';
   const userRows = allUsers
     .map(
       (u) => `
@@ -250,10 +261,15 @@ router.get('/admin', requireAdmin, async (req, res) => {
         <td class="time">${escapeHtml(new Date(u.createdAt).toLocaleDateString())}</td>
         <td>${taskCountByUser.get(u._id.toString()) ?? 0}</td>
         <td><span class="badge ${u.disabled ? 'badge--off' : 'badge--on'}">${u.disabled ? 'Disabled' : 'Active'}</span></td>
-        <td>
+        <td>${roleCell(u)}</td>
+        <td class="actions">
+          ${isMe(u) ? '<small class="time">(neenga)</small>' : `
           <form method="POST" action="/admin/users/${u._id}/toggle-disabled" data-confirm="${u.disabled ? 'Enable' : 'Disable'} this user?">
             <button class="small-btn">${u.disabled ? '✅ Enable' : '🚫 Disable'}</button>
           </form>
+          ${adminEmails().includes(u.email.toLowerCase()) ? '' : `<form method="POST" action="/admin/users/${u._id}/toggle-admin" data-confirm="${u.role === 'admin' ? 'Remove admin from' : 'Make admin:'} ${escapeHtml(u.name)}?">
+            <button class="small-btn">${u.role === 'admin' ? '⬇️ Remove admin' : '🛡️ Make admin'}</button>
+          </form>`}`}
         </td>
       </tr>`
     )
@@ -314,6 +330,7 @@ router.get('/admin', requireAdmin, async (req, res) => {
         <td class="time">${escapeHtml(new Date(a.createdAt).toLocaleString())}</td>
         <td><code>${escapeHtml(a.action)}</code></td>
         <td>${escapeHtml(a.detail)}</td>
+        <td>${escapeHtml(a.by || '—')}</td>
         <td class="time">${escapeHtml(a.ip || '')}</td>
       </tr>`
     )
@@ -368,6 +385,7 @@ router.get('/admin', requireAdmin, async (req, res) => {
     .badge { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
     .badge--on { background: rgba(16,185,129,.14); color: #059669; }
     .badge--off { background: rgba(239,68,68,.14); color: #dc2626; }
+    .who .small-btn { font-size: 13px; padding: 6px 10px; border: 1px solid #e3e7ef; border-radius: 8px; background: #fff; text-decoration: none; color: inherit; }
     td .small-btn { font-size: 13px; padding: 6px 10px; border: 1px solid #e3e7ef; border-radius: 8px; background: #fff; }
     td .small-btn:hover { border-color: #5b5bf0; }
     .chart-box { background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 16px 20px; }
@@ -415,6 +433,8 @@ router.get('/admin', requireAdmin, async (req, res) => {
     .reply-box button { justify-self: start; }
     tr.warn td { background: #fff7ed; }
     code { font-size: 13px; background: #eef0f7; padding: 2px 6px; border-radius: 6px; }
+    .who { display: flex; gap: 10px; align-items: center; }
+    .badge--admin { background: #eef0ff; color: #3730a3; }
     .preview { padding: 10px 14px; border-radius: 10px; font-weight: 600; }
     .preview--info { background: #eef0ff; color: #3730a3; }
     .preview--success { background: #ecfdf5; color: #047857; }
@@ -424,7 +444,11 @@ router.get('/admin', requireAdmin, async (req, res) => {
 <body>
   <div class="top">
     <h1>📊 Flowboard Admin ☁️</h1>
-    <form method="POST" action="/logout"><button class="logout">🚪 Logout</button></form>
+    <div class="who">
+      <span class="time">🛡️ ${escapeHtml(res.locals.adminWho)}</span>
+      ${res.locals.adminUserId ? '<a class="small-btn" href="/app">← My board</a>' : ''}
+      <form method="POST" action="/logout"><button class="logout">🚪 Logout</button></form>
+    </div>
   </div>
 
   <div class="cards">
@@ -486,8 +510,8 @@ router.get('/admin', requireAdmin, async (req, res) => {
   <h2 id="users">👥 Users (${userCount})</h2>
   <div class="wrap">
     <table>
-      <tr><th>Peru</th><th>Email</th><th>Joined</th><th>Tasks</th><th>Status</th><th></th></tr>
-      ${userRows || '<tr><td colspan="6" class="empty">Innum users illa 👤</td></tr>'}
+      <tr><th>Peru</th><th>Email</th><th>Joined</th><th>Tasks</th><th>Status</th><th>Role</th><th></th></tr>
+      ${userRows || '<tr><td colspan="7" class="empty">Innum users illa 👤</td></tr>'}
     </table>
   </div>
 
@@ -546,8 +570,8 @@ router.get('/admin', requireAdmin, async (req, res) => {
   <h2 id="audit">📜 Audit log (kadaisi 40, 90 naal vechukkum)</h2>
   <div class="wrap">
     <table>
-      <tr><th>Time</th><th>Action</th><th>Details</th><th>IP</th></tr>
-      ${auditRows || '<tr><td colspan="4" class="empty">Innum onnum illa 📜</td></tr>'}
+      <tr><th>Time</th><th>Action</th><th>Details</th><th>Yaar</th><th>IP</th></tr>
+      ${auditRows || '<tr><td colspan="5" class="empty">Innum onnum illa 📜</td></tr>'}
     </table>
   </div>
 
@@ -595,10 +619,24 @@ router.get('/admin/messages.csv', requireAdmin, async (req, res) => {
   res.send('﻿' + lines.join('\r\n')); // ﻿ = Excel ku "ithu UTF-8" nu solla (emoji / Tamil seriyaa varum)
 });
 
+// 🛡️ User ah admin aakku ↔ admin eduththudu (unga sondha account ah maaththa mudiyaadhu)
+router.post('/admin/users/:id/toggle-admin', requireAdmin, async (req, res) => {
+  const _id = toObjectId(req.params.id);
+  if (_id && String(_id) !== String(res.locals.adminUserId ?? '')) {
+    const user = await users.findOne({ _id }, { projection: { role: 1, email: 1 } });
+    if (user && !adminEmails().includes(user.email.toLowerCase())) {
+      const makeAdmin = user.role !== 'admin';
+      await users.updateOne({ _id }, makeAdmin ? { $set: { role: 'admin' } } : { $unset: { role: '' } });
+      await audit(req, makeAdmin ? 'user.make-admin' : 'user.remove-admin', user.email);
+    }
+  }
+  res.redirect('/admin#users');
+});
+
 // 🆕 🚫 User ah disable ↔ enable (disable pannaa udane logout um aagum)
 router.post('/admin/users/:id/toggle-disabled', requireAdmin, async (req, res) => {
   const _id = toObjectId(req.params.id);
-  if (_id) {
+  if (_id && String(_id) !== String(res.locals.adminUserId ?? '')) {
     const user = await users.findOne({ _id }, { projection: { disabled: 1, email: 1 } });
     if (user) {
       const disabled = !user.disabled;
