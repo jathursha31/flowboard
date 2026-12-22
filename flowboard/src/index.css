@@ -2329,8 +2329,9 @@ button {
 }
 
 @media (max-width: 860px) {
-  .user-menu__name {
-    display: none;
+  .user-menu__name,
+  .user-menu__btn .plan-pill {
+    display: none; /* 📱 phone la navbar idam kammi: Pro / Admin badge menu kulla theriyum */
   }
 }
 
@@ -3619,6 +3620,18 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-lg);
+}
+
+/* 📱 Phone la bell button right corner la illa: box screen ku veliya pogaama, screen agalaththukku */
+@media (max-width: 600px) {
+  .bell__panel {
+    position: fixed;
+    top: calc(var(--nav-h) + var(--banner-h, 0px) + 6px);
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-height: min(420px, calc(100vh - var(--nav-h) - 110px));
+  }
 }
 
 .bell__head {

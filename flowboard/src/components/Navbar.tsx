@@ -165,7 +165,7 @@ export default function Navbar({ theme, onToggleTheme }: { theme: string; onTogg
               {menuOpen && (
                 <div className="user-menu__list" role="menu">
                   <div className="user-menu__who">
-                    <strong>{user.name}</strong>
+                    <strong>{user.name}{user.isAdmin && <span className="plan-pill is-admin">🛡️ Admin</span>}</strong>
                     <small>{user.email}</small>
                   </div>
                   <Link role="menuitem" to="/app" onClick={closeAll}>🎮 My board</Link>
