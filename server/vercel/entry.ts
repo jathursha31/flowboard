@@ -33,5 +33,10 @@ export default async function handler(req: Request, res: Response) {
     res.end(JSON.stringify({ error: 'Server is starting or misconfigured. Try again in a moment.' }));
     return;
   }
+  // 🐞 Vercel thannoda res.redirect / status / send / json ah res mela podum (redirect = 307: POST ah thirumba POST pannum →
+  // "Cannot POST /admin"). Adhai eduththaa Express oda sondha methods (redirect = 302 → GET) vela seiyum
+  for (const key of ['redirect', 'status', 'send', 'json'] as const) {
+    if (Object.hasOwn(res, key)) delete (res as unknown as Record<string, unknown>)[key];
+  }
   return app(req, res);
 }
